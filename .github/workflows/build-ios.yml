@@ -24,7 +24,7 @@ concurrency:
 jobs:
   build-unsigned-ipa:
     name: Build JunbaoAI.ipa (unsigned)
-    runs-on: macos-13
+    runs-on: macos-15
     timeout-minutes: 150
     env:
       LLAMA_CPP_REF: ${{ github.event.inputs.llama_ref || 'b6123' }}
