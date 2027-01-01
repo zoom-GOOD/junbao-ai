@@ -1,14 +1,15 @@
 name: Build Unsigned IPA
 
-# �冽�蝔 GitHub �恣�?macOS runner 銝���
-# 摰� xcodegen -> 蝻� llama.cpp �?XCFramework -> 銝蝸 GGUF ��
-# -> �� Xcode 撌亦� -> xcodebuild �芰倌��撱?-> �極�� Payload -> 銝� ipa
-# 雿輻���閬遙雿?Mac 霈曉��?
+# 全流程在 GitHub 托管的 macOS runner 上完成：
+# 安装 xcodegen -> 编译 llama.cpp 静态 XCFramework -> 下载 GGUF 权重
+# -> 生成 Xcode 工程 -> xcodebuild 未签名构建 -> 手工打包 Payload -> 上传 ipa
+# 使用者不需要任何 Mac 设备。
+
 on:
   workflow_dispatch:
     inputs:
       llama_ref:
-        description: "llama.cpp ��?tag嚗�霈?b6123嚗歇�箏�嚗�閬�?master嚗?
+        description: "llama.cpp 分支或 tag（默认 b6123，已固定；不要改回 master）"
         required: false
         default: "b6123"
   push:
@@ -32,34 +33,37 @@ jobs:
       MODEL_FILE_NAME: qwen2.5-1.5b-instruct-q4_k_m.gguf
 
     steps:
-      - name: 璉�箔�摨?        uses: actions/checkout@v4
+      - name: 检出仓库
+        uses: actions/checkout@v4
 
-      - name: �蝤�蝛粹嚗acOS runner 暺恕隞漲 14GB �舐嚗?        run: |
+      - name: 释放磁盘空间（macOS runner 默认仅约 14GB 可用）
+        run: |
           set -e
           DEV_DIR="$(xcode-select -p)"
-          # 閫����摰楝敺��踹� /Applications/Xcode.app �舐泵�琿�交霂臬��格�
+          # 解析成真实路径，避免 /Applications/Xcode.app 是符号链接时误删目标
           ACTIVE_XCODE="$(cd "$DEV_DIR/../.." && pwd -P)"
-          echo "敶�雿輻�?Xcode嚗?ACTIVE_XCODE"
-          echo "--- 皜��?---"
+          echo "当前使用的 Xcode：$ACTIVE_XCODE"
+          echo "--- 清理前 ---"
           df -h /
-          # �芸��扎�敶��� Xcode �銝芋�餈��塚��曉蝥?8-10GB
+          # 只删除「非当前」的 Xcode 版本与模拟器运行时，腾出约 8-10GB
           for app in /Applications/Xcode*.app; do
             [ -d "$app" ] || continue
             REAL_APP="$(cd "$app" && pwd -P)"
             if [ "$REAL_APP" = "$ACTIVE_XCODE" ]; then
-              echo "頝唾�敶� Xcode嚗?app"
+              echo "跳过当前 Xcode：$app"
             else
-              echo "�嚗?app"
+              echo "删除：$app"
               sudo rm -rf "$app" || true
             fi
           done
           sudo rm -rf ~/Library/Developer/CoreSimulator/Caches/* 2>/dev/null || true
           sudo rm -rf /Library/Developer/CoreSimulator/Profiles/Runtimes/* 2>/dev/null || true
-          echo "--- 皜��?---"
+          echo "--- 清理后 ---"
           df -h /
-          # 靽嚗＆霈斗���撌亙�曆��舐嚗��舐蝡憭梯揖嚗���Ｙ頝?          xcodebuild -version
+          # 保险：确认清理后工具链仍可用，不可用立刻失败，避免后面白跑
+          xcodebuild -version
 
-      - name: ��遣�臬�
+      - name: 打印构建环境
         run: |
           xcodebuild -version
           echo "--- iphoneos SDK ---"
@@ -69,36 +73,40 @@ jobs:
           echo "--- disk ---"
           df -h /
 
-      - name: 摰� XcodeGen
+      - name: 安装 XcodeGen
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
             brew install xcodegen
           fi
           xcodegen --version
 
-      - name: 蝻� llama.cpp 皞�
+      - name: 缓存 llama.cpp 源码
         uses: actions/cache@v4
         with:
           path: .build/llama.cpp
           key: llama-src-${{ env.LLAMA_CPP_REF }}-v1
 
-      - name: �遣 llama.xcframework嚗os-arm64 ��嚗?        run: |
+      - name: 构建 llama.xcframework（ios-arm64 静态库）
+        run: |
           chmod +x Scripts/*.sh
           Scripts/build_llama_xcframework.sh
 
-      - name: 蝻� / �Ｗ� GGUF ��嚗��甈⊿�� 1GB嚗?        uses: actions/cache@v4
+      - name: 缓存 / 恢复 GGUF 权重（避免每次都重下 1GB）
+        uses: actions/cache@v4
         with:
           path: JunbaoAI/Resources/Model/${{ env.MODEL_FILE_NAME }}
           key: gguf-${{ env.MODEL_FILE_NAME }}-v1
 
-      - name: 銝蝸 Qwen2.5-1.5B-Instruct Q4_K_M ��
+      - name: 下载 Qwen2.5-1.5B-Instruct Q4_K_M 权重
         run: |
           chmod +x Scripts/*.sh
           Scripts/download_model.sh
 
-      - name: �� Xcode 撌亦�嚗codeGen嚗?        run: xcodegen generate --spec project.yml
+      - name: 生成 Xcode 工程（XcodeGen）
+        run: xcodegen generate --spec project.yml
 
-      - name: xcodebuild �遣嚗�蝑曉�嚗?        run: |
+      - name: xcodebuild 构建（不签名）
+        run: |
           set -o pipefail
           xcodebuild \
             -project JunbaoAI.xcodeproj \
@@ -117,27 +125,28 @@ jobs:
             PROVISIONING_PROFILE_SPECIFIER="" \
             build 2>&1 | tee build-xcodebuild.log
 
-      - name: �極�� Payload ���芰倌�?IPA
+      - name: 手工打包 Payload 生成未签名 IPA
         run: Scripts/package_ipa.sh build/DerivedData/Build/Products/Release-iphoneos/JunbaoAI.app
 
-      - name: 鈭抒靽⊥
+      - name: 产物信息
         run: |
           ls -lh build/JunbaoAI.ipa
           unzip -l build/JunbaoAI.ipa | head -n 30
-          echo "--- .app 雿妖 ---"
+          echo "--- .app 体积 ---"
           du -sh build/DerivedData/Build/Products/Release-iphoneos/JunbaoAI.app
 
-      - name: 銝��芰倌�?IPA
+      - name: 上传未签名 IPA
         uses: actions/upload-artifact@v4
         with:
           name: JunbaoAI-unsigned-ipa
           path: build/JunbaoAI.ipa
           retention-days: 7
-          # IPA �祈澈撌脫 zip嚗����滲撅答韐?CPU/�園
+          # IPA 本身已是 zip，再压一遍纯属浪费 CPU/时间
           compression-level: 0
           if-no-files-found: error
 
-      - name: 銝��遣�亙�嚗仃韐交銋���靘蹂��嚗?        if: always()
+      - name: 上传构建日志（失败时也保留，便于排查）
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: build-log
