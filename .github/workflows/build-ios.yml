@@ -1,15 +1,14 @@
 name: Build Unsigned IPA
 
-# 全流程在 GitHub 托管的 macOS runner 上完成：
-# 安装 xcodegen -> 编译 llama.cpp 静态 XCFramework -> 下载 GGUF 权重
-# -> 生成 Xcode 工程 -> xcodebuild 未签名构建 -> 手工打包 Payload -> 上传 ipa
-# 使用者不需要任何 Mac 设备。
-
+# 全流程在 GitHub 托管�?macOS runner 上完成：
+# 安装 xcodegen -> 编译 llama.cpp 静�?XCFramework -> 下载 GGUF 权重
+# -> 生成 Xcode 工程 -> xcodebuild 未签名构�?-> 手工打包 Payload -> 上传 ipa
+# 使用者不需要任�?Mac 设备�?
 on:
   workflow_dispatch:
     inputs:
       llama_ref:
-        description: "llama.cpp 分支或 tag（默认 b6123，已固定；不要改回 master）"
+        description: "llama.cpp 分支�?tag（默�?b6123，已固定；不要改�?master�?
         required: false
         default: "b6123"
   push:
@@ -24,7 +23,7 @@ concurrency:
 jobs:
   build-unsigned-ipa:
     name: Build JunbaoAI.ipa (unsigned)
-    runs-on: macos-latest
+    runs-on: macos-13
     timeout-minutes: 150
     env:
       LLAMA_CPP_REF: ${{ github.event.inputs.llama_ref || 'b6123' }}
@@ -33,35 +32,32 @@ jobs:
       MODEL_FILE_NAME: qwen2.5-1.5b-instruct-q4_k_m.gguf
 
     steps:
-      - name: 检出仓库
-        uses: actions/checkout@v4
+      - name: 检出仓�?        uses: actions/checkout@v4
 
-      - name: 释放磁盘空间（macOS runner 默认仅约 14GB 可用）
-        run: |
+      - name: 释放磁盘空间（macOS runner 默认仅约 14GB 可用�?        run: |
           set -e
           DEV_DIR="$(xcode-select -p)"
           # 解析成真实路径，避免 /Applications/Xcode.app 是符号链接时误删目标
           ACTIVE_XCODE="$(cd "$DEV_DIR/../.." && pwd -P)"
-          echo "当前使用的 Xcode：$ACTIVE_XCODE"
-          echo "--- 清理前 ---"
+          echo "当前使用�?Xcode�?ACTIVE_XCODE"
+          echo "--- 清理�?---"
           df -h /
-          # 只删除「非当前」的 Xcode 版本与模拟器运行时，腾出约 8-10GB
+          # 只删除「非当前」的 Xcode 版本与模拟器运行时，腾出�?8-10GB
           for app in /Applications/Xcode*.app; do
             [ -d "$app" ] || continue
             REAL_APP="$(cd "$app" && pwd -P)"
             if [ "$REAL_APP" = "$ACTIVE_XCODE" ]; then
-              echo "跳过当前 Xcode：$app"
+              echo "跳过当前 Xcode�?app"
             else
-              echo "删除：$app"
+              echo "删除�?app"
               sudo rm -rf "$app" || true
             fi
           done
           sudo rm -rf ~/Library/Developer/CoreSimulator/Caches/* 2>/dev/null || true
           sudo rm -rf /Library/Developer/CoreSimulator/Profiles/Runtimes/* 2>/dev/null || true
-          echo "--- 清理后 ---"
+          echo "--- 清理�?---"
           df -h /
-          # 保险：确认清理后工具链仍可用，不可用立刻失败，避免后面白跑
-          xcodebuild -version
+          # 保险：确认清理后工具链仍可用，不可用立刻失败，避免后面白�?          xcodebuild -version
 
       - name: 打印构建环境
         run: |
@@ -86,13 +82,11 @@ jobs:
           path: .build/llama.cpp
           key: llama-src-${{ env.LLAMA_CPP_REF }}-v1
 
-      - name: 构建 llama.xcframework（ios-arm64 静态库）
-        run: |
+      - name: 构建 llama.xcframework（ios-arm64 静态库�?        run: |
           chmod +x Scripts/*.sh
           Scripts/build_llama_xcframework.sh
 
-      - name: 缓存 / 恢复 GGUF 权重（避免每次都重下 1GB）
-        uses: actions/cache@v4
+      - name: 缓存 / 恢复 GGUF 权重（避免每次都重下 1GB�?        uses: actions/cache@v4
         with:
           path: JunbaoAI/Resources/Model/${{ env.MODEL_FILE_NAME }}
           key: gguf-${{ env.MODEL_FILE_NAME }}-v1
@@ -102,11 +96,9 @@ jobs:
           chmod +x Scripts/*.sh
           Scripts/download_model.sh
 
-      - name: 生成 Xcode 工程（XcodeGen）
-        run: xcodegen generate --spec project.yml
+      - name: 生成 Xcode 工程（XcodeGen�?        run: xcodegen generate --spec project.yml
 
-      - name: xcodebuild 构建（不签名）
-        run: |
+      - name: xcodebuild 构建（不签名�?        run: |
           set -o pipefail
           xcodebuild \
             -project JunbaoAI.xcodeproj \
@@ -125,7 +117,7 @@ jobs:
             PROVISIONING_PROFILE_SPECIFIER="" \
             build 2>&1 | tee build-xcodebuild.log
 
-      - name: 手工打包 Payload 生成未签名 IPA
+      - name: 手工打包 Payload 生成未签�?IPA
         run: Scripts/package_ipa.sh build/DerivedData/Build/Products/Release-iphoneos/JunbaoAI.app
 
       - name: 产物信息
@@ -135,18 +127,17 @@ jobs:
           echo "--- .app 体积 ---"
           du -sh build/DerivedData/Build/Products/Release-iphoneos/JunbaoAI.app
 
-      - name: 上传未签名 IPA
+      - name: 上传未签�?IPA
         uses: actions/upload-artifact@v4
         with:
           name: JunbaoAI-unsigned-ipa
           path: build/JunbaoAI.ipa
           retention-days: 7
-          # IPA 本身已是 zip，再压一遍纯属浪费 CPU/时间
+          # IPA 本身已是 zip，再压一遍纯属浪�?CPU/时间
           compression-level: 0
           if-no-files-found: error
 
-      - name: 上传构建日志（失败时也保留，便于排查）
-        if: always()
+      - name: 上传构建日志（失败时也保留，便于排查�?        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: build-log
