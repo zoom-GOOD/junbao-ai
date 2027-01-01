@@ -1,0 +1,125 @@
+# ---------------------------------------------------------------------------
+# JunbaoAI（君宝AI） XcodeGen 工程描述文件
+#
+# 用法：
+#   xcodegen generate --spec project.yml
+#
+# 说明：
+#   1. 本工程 100% 由 XcodeGen 生成，仓库内不保存 .xcodeproj / pbxproj，
+#      避免手写工程文件带来的冲突与不可维护问题。
+#   2. 生成前请先执行 Scripts/build_llama_xcframework.sh，
+#      确保 Frameworks/llama.xcframework 存在（否则链接会失败）。
+# ---------------------------------------------------------------------------
+
+name: JunbaoAI
+
+options:
+  minimumXcodeGenVersion: "2.35.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+  generateEmptyDirectories: true
+  deploymentTarget:
+    iOS: "14.7"
+  developmentLanguage: zh-Hans
+
+configs:
+  Debug: debug
+  Release: release
+
+# ---------------------------------------------------------------------------
+# 全局构建设置
+# ---------------------------------------------------------------------------
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "14.7"
+    # 只编译 arm64（iPhone 11 / A13 及以后的真机），不产出模拟器架构
+    ARCHS: arm64
+    ONLY_ACTIVE_ARCH: NO
+    VALID_ARCHS: arm64
+    # 仅 iPhone
+    TARGETED_DEVICE_FAMILY: "1"
+    # Xcode 14 起 bitcode 已废弃
+    ENABLE_BITCODE: NO
+    # llama.cpp 是 C++ 实现，ObjC++ 桥接层需要 C++17
+    CLANG_CXX_LANGUAGE_STANDARD: "c++17"
+    CLANG_CXX_LIBRARY: "libc++"
+    GCC_C_LANGUAGE_STANDARD: "gnu11"
+    CLANG_ENABLE_MODULES: YES
+    CLANG_ENABLE_OBJC_ARC: YES
+    # 关闭 Xcode 15 的脚本沙箱，避免签名/资源脚本被拦截
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    SWIFT_TREAT_WARNINGS_AS_ERRORS: NO
+    GCC_TREAT_WARNINGS_AS_ERRORS: NO
+
+targets:
+  JunbaoAI:
+    type: application
+    platform: iOS
+    deploymentTarget: "14.7"
+
+    sources:
+      # 主体源码（排除模型权重，单独作为资源加入）
+      - path: JunbaoAI
+        excludes:
+          # 模型权重不参与源码编译，单独作为资源加入（避免同一文件被登记两次）
+          - "Resources/Model"
+          - "Resources/Model/**"
+      # GGUF 权重：构建期下载后放在该目录，随包打进 App 资源根目录
+      - path: JunbaoAI/Resources/Model
+        includes:
+          - "*.gguf"
+        buildPhase: resources
+
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.junbao.ai
+        PRODUCT_NAME: JunbaoAI
+        INFOPLIST_FILE: JunbaoAI/Support/Info.plist
+        # Swift <-> ObjC++ 桥接头
+        SWIFT_OBJC_BRIDGING_HEADER: JunbaoAI/Engine/JunbaoAI-Bridging-Header.h
+        # llama.cpp 头文件位于 xcframework 的 Headers 目录
+        HEADER_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/Frameworks/llama.xcframework/ios-arm64/Headers"
+        # 静态库依赖的系统框架
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lc++"
+          - "-framework"
+          - "Foundation"
+          - "-framework"
+          - "Metal"
+          - "-framework"
+          - "MetalKit"
+          - "-framework"
+          - "Accelerate"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        # 未签名构建：CI 里会额外覆盖这些值
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: ""
+        DEVELOPMENT_TEAM: ""
+        PROVISIONING_PROFILE_SPECIFIER: ""
+        # 关闭 dSYM 之外的额外检查
+        DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
+
+    dependencies:
+      # llama.cpp 静态 XCFramework（不嵌入、不签名）
+      - framework: Frameworks/llama.xcframework
+        embed: false
+        codeSign: false
+
+schemes:
+  JunbaoAI:
+    build:
+      targets:
+        JunbaoAI: all
+    run:
+      config: Debug
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release

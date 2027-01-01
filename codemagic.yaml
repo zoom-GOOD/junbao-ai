@@ -1,0 +1,80 @@
+# ---------------------------------------------------------------------------
+# Codemagic 构建配置（GitHub Actions 的替代通道）
+#
+# 为什么需要这个文件：
+#   Codemagic 个人账户免费提供 500 Mac 分钟/月，且支持连接
+#   GitHub / GitLab / Bitbucket / 自建 Git 服务器（含 Gitee 这类公开仓库），
+#   不强制绑定 GitHub。构建产物直接以 artifact 形式下载，无需 Apple 开发者账号。
+#
+# 用法：
+#   1. 把本工程推到任意 Codemagic 支持的 Git 仓库（公开仓库即可）
+#   2. 在 codemagic.io 注册（邮箱即可）→ Add application → 选择该仓库
+#   3. 选择本文件中的 ios-unsigned-ipa workflow → Start new build
+#   4. 构建完成后在 Artifacts 中下载 JunbaoAI.ipa（约 1.03 GB）
+#
+# 注意：
+#   - 单次构建约 30~45 分钟（主要耗时在 llama.cpp 编译与 1 GB 权重下载）
+#   - 免费额度 500 分钟/月，够跑 10 次以上
+#   - 产物是未签名 ipa，配合 TrollStore 安装（iOS 14.7 在支持范围内）
+# ---------------------------------------------------------------------------
+
+workflows:
+  ios-unsigned-ipa:
+    name: JunbaoAI 未签名 IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      xcode: 15.4
+      vars:
+        LLAMA_CPP_REF: master
+        MODEL_BASE_URL: https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main
+    cache:
+      cache_paths:
+        - $CM_BUILD_DIR/.build/llama.cpp
+    scripts:
+      - name: 安装 XcodeGen
+        script: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: 构建 llama.xcframework
+        script: |
+          chmod +x Scripts/*.sh
+          Scripts/build_llama_xcframework.sh
+
+      - name: 下载模型权重（约 1.04 GB）
+        script: Scripts/download_model.sh
+
+      - name: 生成 Xcode 工程
+        script: xcodegen generate --spec project.yml
+
+      - name: 编译 App（不签名）
+        script: |
+          set -o pipefail
+          xcodebuild \
+            -project JunbaoAI.xcodeproj \
+            -scheme JunbaoAI \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            IPHONEOS_DEPLOYMENT_TARGET=14.7 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            build 2>&1 | tee build-xcodebuild.log
+
+      - name: 打包未签名 IPA
+        script: |
+          Scripts/package_ipa.sh build/DerivedData/Build/Products/Release-iphoneos/JunbaoAI.app
+          ls -lh build/JunbaoAI.ipa
+
+    artifacts:
+      - build/JunbaoAI.ipa
+      - build-xcodebuild.log

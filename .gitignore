@@ -1,0 +1,32 @@
+# ---- XcodeGen 生成物 ----
+*.xcodeproj/
+*.xcworkspace/
+
+# ---- 构建产物 ----
+build/
+DerivedData/
+*.ipa
+*.app
+*.dSYM
+*.xcarchive
+xcuserdata/
+*.xcuserstate
+
+# ---- llama.cpp 编译产物（由 Scripts/build_llama_xcframework.sh 生成）----
+Frameworks/llama.xcframework/
+.build/
+
+# ---- CI 日志 ----
+build-xcodebuild.log
+*.partial
+
+# ---- 模型权重（体积过大，不入库；由 Scripts/download_model.sh 下载）----
+JunbaoAI/Resources/Model/*.gguf
+*.gguf
+
+# ---- 系统 / 编辑器 ----
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
