@@ -1,6 +1,11 @@
 # 君宝AI 未签名 IPA —— Codemagic 构建配置
 # 用途：GitHub 托管 macOS 机型在当前账号不可用时的替代通道
 # 免费额度：个人账户 500 分钟/月（mac_mini_m2），单次构建约 30~45 分钟
+#
+# v2 修订（针对首次构建失败）：
+#   macOS 自带 bash 3.2 在 set -u 下会把 "$VAR" 紧跟的全角标点字节
+#   误当作变量名的一部分，导致 "line 29: LLAMA_CPP_REF: unbound variable"。
+#   这里在构建前统一把 $VAR 规范成 ${VAR}，并显式指定 UTF-8 locale。
 workflows:
   ios-unsigned-ipa:
     name: JunbaoAI 未签名 IPA
@@ -18,20 +23,52 @@ workflows:
         - $CM_BUILD_DIR/.build/llama.cpp
         - $CM_BUILD_DIR/JunbaoAI/Resources/Model
     scripts:
-      - name: 安装 XcodeGen
+      - name: 安装构建依赖（cmake / xcodegen）
         script: |
+          set -eu
+          export LC_ALL=en_US.UTF-8
+          export LANG=en_US.UTF-8
+          if ! command -v cmake >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install cmake
+          fi
           if ! command -v xcodegen >/dev/null 2>&1; then
             HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
           fi
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          cmake --version | head -n 1
           xcodegen --version
+      - name: 修正脚本变量引用写法
+        script: |
+          set -eu
+          export LC_ALL=en_US.UTF-8
+          export LANG=en_US.UTF-8
+          for f in Scripts/*.sh; do
+            perl -i -pe 's/\$([A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_{])/\${$1}/g' "$f"
+          done
+          echo "--- 修补后 build_llama 变量行 ---"
+          grep -n 'LLAMA_CPP_REF' Scripts/build_llama_xcframework.sh | head -n 4
+          echo "--- 修补后第 29 行 ---"
+          sed -n '29p' Scripts/build_llama_xcframework.sh
+          echo "--- 语法自检 ---"
+          for f in Scripts/*.sh; do bash -n "$f" && echo "OK $f"; done
       - name: 构建 llama.xcframework（arm64 静态库）
         script: |
+          set -eu
+          export LC_ALL=en_US.UTF-8
+          export LANG=en_US.UTF-8
           chmod +x Scripts/*.sh
           bash Scripts/build_llama_xcframework.sh
       - name: 下载 GGUF 权重
-        script: bash Scripts/download_model.sh
+        script: |
+          set -eu
+          export LC_ALL=en_US.UTF-8
+          export LANG=en_US.UTF-8
+          bash Scripts/download_model.sh
       - name: 生成 Xcode 工程
-        script: xcodegen generate --spec project.yml
+        script: |
+          set -eu
+          xcodegen generate --spec project.yml
       - name: 未签名编译
         script: |
           set -o pipefail
@@ -45,7 +82,11 @@ workflows:
             CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
             PROVISIONING_PROFILE_SPECIFIER="" 2>&1 | tee build-xcodebuild.log
       - name: 打包未签名 IPA
-        script: bash Scripts/package_ipa.sh build/DerivedData/Build/Products/Release-iphoneos/JunbaoAI.app
+        script: |
+          set -eu
+          export LC_ALL=en_US.UTF-8
+          export LANG=en_US.UTF-8
+          bash Scripts/package_ipa.sh build/DerivedData/Build/Products/Release-iphoneos/JunbaoAI.app
     artifacts:
       - build/JunbaoAI.ipa
       - build-xcodebuild.log
