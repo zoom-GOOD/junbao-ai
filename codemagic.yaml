@@ -6,13 +6,21 @@
 #   macOS 自带 bash 3.2 在 set -u 下会把 "$VAR" 紧跟的全角标点字节
 #   误当作变量名的一部分，导致 "line 29: LLAMA_CPP_REF: unbound variable"。
 #   这里在构建前统一把 $VAR 规范成 ${VAR}，并显式指定 UTF-8 locale。
+#
+# v3 修订（针对第二次构建失败）：
+#   默认 xcode: latest 落在 Xcode 27.2，其 iPhoneOS27.2 SDK 支持的最低部署
+#   目标为 iOS 15.0，直接报错：
+#     error: The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to
+#     14.7, but the range of supported deployment target versions is 15.0 to 27.2.x.
+#   为保住 iOS 14.7 兼容（目标机 iPhone 11 / iOS 14.7），固定使用仍支持
+#   iOS 14.x 部署目标的 Xcode 16.4（Codemagic 官方提供 16.0 ~ 16.4）。
 workflows:
   ios-unsigned-ipa:
     name: JunbaoAI 未签名 IPA
     instance_type: mac_mini_m2
     max_build_duration: 120
     environment:
-      xcode: latest
+      xcode: 16.4
       vars:
         LLAMA_CPP_REF: b6123
         IOS_DEPLOYMENT_TARGET: "14.7"
