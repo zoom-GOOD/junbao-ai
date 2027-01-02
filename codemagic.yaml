@@ -14,6 +14,17 @@
 #     14.7, but the range of supported deployment target versions is 15.0 to 27.2.x.
 #   为保住 iOS 14.7 兼容（目标机 iPhone 11 / iOS 14.7），固定使用仍支持
 #   iOS 14.x 部署目标的 Xcode 16.4（Codemagic 官方提供 16.0 ~ 16.4）。
+#
+# v4 修订（针对第三次构建失败）：
+#   Xcode 16.4 + iphoneos18.5 SDK 下，LlamaBridge.mm 编译报 4 个错误：
+#     1) llama.h 中 llama_backend_init 已改为无参签名
+#        error: no matching function for call to 'llama_backend_init'
+#        对应代码：llama_backend_init(true);
+#     2) error: pointer to non-const type 'NSString *' with no explicit ownership
+#        对应写法：NSString **_Nullable *_Nullable（缺 __autoreleasing）
+#     3) 由 2) 派生：*errorText = _lastErr; 指针类型不匹配（2 处）
+#   本版在编译前用 python3 精确修补源码，避免手改仓库文件出错；
+#   每处替换都做计数断言，替换失败会立刻中断构建而非静默带病编译。
 workflows:
   ios-unsigned-ipa:
     name: JunbaoAI 未签名 IPA
@@ -60,6 +71,52 @@ workflows:
           sed -n '29p' Scripts/build_llama_xcframework.sh
           echo "--- 语法自检 ---"
           for f in Scripts/*.sh; do bash -n "$f" && echo "OK $f"; done
+      - name: 修补源码与 SDK 的 API 差异
+        script: |
+          set -eu
+          export LC_ALL=en_US.UTF-8
+          export LANG=en_US.UTF-8
+          python3 - <<'PY_PATCH'
+          import pathlib, sys
+
+          BACKEND_OLD = "llama_backend_init(true);"
+          BACKEND_NEW = "llama_backend_init();"
+          OWN_OLD_A = "NSString **_Nullable *_Nullable"
+          OWN_OLD_B = "NSString *_Nullable *_Nullable"
+          OWN_NEW = "NSString * _Nullable __autoreleasing * _Nullable"
+
+          def patch(path, pairs, required):
+              p = pathlib.Path(path)
+              text = p.read_text(encoding="utf-8")
+              total = 0
+              for old, new in pairs:
+                  n = text.count(old)
+                  total += n
+                  if n:
+                      text = text.replace(old, new)
+              p.write_text(text, encoding="utf-8")
+              print("[patch] %s -> %d 处" % (path, total))
+              if total < required:
+                  sys.exit("[fatal] %s 期望至少 %d 处替换，实际 %d 处，终止构建" % (path, required, total))
+
+          patch("JunbaoAI/Engine/LlamaBridge.mm",
+                [(BACKEND_OLD, BACKEND_NEW),
+                 (OWN_OLD_A, OWN_NEW),
+                 (OWN_OLD_B, OWN_NEW)],
+                3)
+          patch("JunbaoAI/Engine/LlamaBridge.h",
+                [(OWN_OLD_A, OWN_NEW),
+                 (OWN_OLD_B, OWN_NEW)],
+                2)
+
+          mm = pathlib.Path("JunbaoAI/Engine/LlamaBridge.mm").read_text(encoding="utf-8")
+          if "llama_backend_init(true)" in mm or "_Nullable *_Nullable" in mm:
+              sys.exit("[fatal] 修补后仍存在旧写法，终止构建")
+          print("[verify] 源码修补完成，无残留旧写法")
+          PY_PATCH
+          echo "--- 修补结果 ---"
+          grep -n "llama_backend_init" JunbaoAI/Engine/LlamaBridge.mm || true
+          grep -n "__autoreleasing" JunbaoAI/Engine/LlamaBridge.mm JunbaoAI/Engine/LlamaBridge.h || true
       - name: 构建 llama.xcframework（arm64 静态库）
         script: |
           set -eu
